@@ -9,53 +9,38 @@ pub fn main(init: std.process.Init) !void {
     stdout.init(init.io);
     defer stdout.flush() catch {};
 
-    var min_instructions: usize = 0;
-    var scratch: [64 * 1024]u8 = undefined;
+    var nums = std.AutoHashMap(u32, void).init(init.gpa);
+    defer nums.deinit();
 
-    // guaranteed that the total input is under 64KiB
-    var buffer: [64 * 1024]u8 = undefined;
-    var bytes: usize = 0;
+    var op_stack: std.ArrayList(Op) = .empty;
+    defer op_stack.deinit(init.gpa);
 
-    while (try stdin.nextLine()) |line| {
-        if (bytes + line.len > buffer.len) return error.InputTooLarge;
+    try op_stack.append(init.gpa, Op{ .append = .{ .num = 0, .res = 0 } });
 
-        @memcpy(buffer[bytes .. bytes+line.len], line);
-        bytes += line.len;
+    while (op_stack.pop()) |op| {
+        try nums.put(op.res, {});
 
-        min_instructions += minPeriod(line, scratch[0..line.len]);
+        try op_stack.append(init.gpa, op);
+
+        switch (op) {
+            .append => {
+                try op_stack.append(init.gpa, Op{ .mult = .{ .num = 0, .res = 0 } });
+            },
+            .mult => |args| {
+                try op_stack.append(init.gpa, Op{ .divide = .{ .num = 1, .res = args.res } });
+            },
+            .divide => |args| {
+                try op_stack.append(init.gpa, Op{ .replace = .{ .ant = 1, .cons = 1, .res = args.res } });
+            }
+        }
     }
-
-    try stdout.println("{}", .{min_instructions});
-
-    min_instructions = minPeriod(buffer[0..bytes], scratch[0..bytes]);
-
-    try stdout.println("{}", .{min_instructions});
 }
 
-fn matchAndFill(prefix: []u8, window: []const u8) bool {
-    if (prefix.len < window.len) return false;
-
-    for (window, 0..) |char, i| {
-        if (char == '?') continue;
-        if (prefix[i] == '?') prefix[i] = char;
-        if (prefix[i] != char) return false;
-    }
-
-    return true;
-}
-
-fn minPeriod(str: []const u8, scratch: []u8) usize {
-    for (1 .. str.len+1) |window_size| {
-        const mut_prefix = scratch[0 .. window_size];
-        @memcpy(mut_prefix, str[0..window_size]);
-
-        var start = window_size;
-
-        while (start < str.len) : (start += window_size) {
-            const stop = @min(start + window_size, str.len);
-            if (!matchAndFill(mut_prefix, str[start..stop])) break;
-        } else return window_size;
-    }
-
-    return 0;
-}
+const Op = union(enum) {
+    append: struct { num: u8, res: u32 },
+    mult: struct { num: u8, res: u32 },
+    divide: struct { num: u8, res: u32 },
+    replace: struct { ant: u8, cons: u8, res: u32 },
+    octal: struct { res: u32 },
+    backspace: struct { res: u32 },
+};
